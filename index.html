@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Xavier</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:540px;padding:9vh 22px 30px;min-height:100vh;background:radial-gradient(ellipse at top right,#2d4162,#101627 65%);color:#eff4ff;font:16px/1.7 system-ui}header,form,nav{display:flex;align-items:center;gap:10px}header{justify-content:space-between}h1{font-size:25px;letter-spacing:3px}small,p,time{color:#bacbe3;font-size:14px}section,article{background:#ffffff09;border:1px solid #ffffff1a;border-radius:20px;padding:20px;margin:14px 0}input,button{min-width:0;background:#10172b;border:1px solid #475673;color:inherit;border-radius:14px;font:inherit;padding:10px 14px}button{cursor:pointer;flex-shrink:0}button:hover{border-color:white}button:disabled{opacity:.6}input{width:100%;margin:6px 0}b{color:#b5d6ff}form#auth{display:block}nav{margin-top:12px}button.primary{background:#c8ddfc;color:#192840}article{overflow-wrap:anywhere;white-space:pre-wrap}time{display:block;margin-top:8px}#status{color:#ffe0b0} [hidden]{display:none}
+#who{overflow-wrap:anywhere}nav{flex-wrap:wrap}@media(max-width:440px){body{padding:5vh 14px}section{padding:14px}button{padding:9px 10px}}</style>
+<header><h1>✧ Xavier</h1><small>云端记忆 · 测试版</small></header>
+<p>仅使用虚构内容。这里可以保存和查找文字，尚未接入 AI。</p>
+<section id="login"><b>在两台设备上使用同一个测试账号</b>
+<form id="auth"><input type=email required placeholder="邮箱" aria-label="邮箱" autocomplete=username><input type=password required minlength=10 placeholder="应用专用密码（至少 10 位）" aria-label="密码" autocomplete=current-password>
+<nav><button class=primary>登录</button><button value="signup">注册测试账号</button></nav></form><button type="button" id="again" hidden>重发确认邮件</button>
+<small>首次注册会发确认邮件。请使用新密码，勿输入数据库、GitHub 或邮箱密码。</small></section>
+<main hidden><header><b id="who"></b><button id="exit">退出</button></header>
+<form id="write"><input required maxlength=4000 placeholder="我今天买了白色郁金香" aria-label="新记忆"><button class=primary>记住</button></form>
+<form id="search"><input placeholder="关键词，留空刷新最近 50 条" aria-label="查找"><button>查找</button></form></main>
+<p id="status" role=status></p><div id="list"></div>
+<script>
+const $=s=>document.querySelector(s), api='https://hecjepcwxvlrdksgyemd.supabase.co',table='/rest/v1/xavier_memories',msg=t=>$('#status').textContent=t;
+let token='',epoch=0,seq=0
+function reset(){epoch++;seq++;token='';$('#auth').reset();$('#write').reset();$('#search').reset();$('#list').replaceChildren();$('#again').hidden=true;$('#who').textContent='';$('main').hidden=true;$('#login').hidden=false}
+async function request(path,data,session=token){
+const r=await fetch(api+path,{method:data?'POST':'GET',cache:'no-store',headers:{apikey:'sb_publishable_CiQaKSpYhC8eb2-np61mHA_j-Pe0yV9','Content-Type':'application/json',...(session?{Authorization:'Bearer '+session}:{})},body:JSON.stringify(data)})
+if(!r.ok){
+const code=(await r.json().catch(()=>({}))).code
+if(code==='email_not_confirmed'){$('#again').hidden=false;throw Error('邮箱尚未确认。请使用最新的确认邮件，或点击重发。')}
+if(code==='invalid_credentials')throw Error('邮箱或应用密码不匹配，请检查后重试。')
+if(session&&session===token&&r.status===401){reset();msg('登录已过期，请重新登录。')}throw Error(r.status===429?'请求频繁，请稍后再试。':session?'云端请求未成功，请检查登录状态。':'请检查账号、密码和邮箱确认状态。')}
+return r.status===201||r.status===204?null:r.json()}
+async function read(){
+const n=++seq,k=$('#search input').value.trim(),params=new URLSearchParams({select:'body,created_at',order:'created_at.desc',limit:50})
+if(k)params.set('body','ilike.*'+k.replace(/[\\%_]/g,'\\$&')+'*')
+const rows=await request(table+'?'+params);if(n!==seq)return
+$('#list').replaceChildren(...rows.map(x=>{let a=document.createElement('article'),t=document.createElement('time');a.textContent=x.body;t.textContent=new Date(x.created_at).toLocaleString();a.append(t);return a}));msg(rows.length?'已从云端读取 '+rows.length+' 条':'暂无匹配记录。')}
+function bind(id,fn){$(id).onsubmit=async e=>{e.preventDefault();const v=epoch,b=e.target.querySelectorAll('button');b.forEach(x=>x.disabled=true);msg('连接中…');try{await fn(e,v)}catch(err){if(epoch===v)msg(err instanceof TypeError?'无法连接，请检查网络。':err.message)}finally{b.forEach(x=>x.disabled=false)}}}
+bind('#auth',async(e,v)=>{const [a,p]=e.target.elements,signup=e.submitter?.value==='signup',data={email:a.value.trim(),password:p.value};p.value=''
+const r=await request(signup?'/auth/v1/signup':'/auth/v1/token?grant_type=password',data)
+if(v!==epoch)return;if(!r.access_token)return msg('点击邮件中的确认链接后，请回到本页重新输入密码并登录。即使跳转页打不开，也可以先试登录。')
+$('#again').hidden=true;token=r.access_token;$('#who').textContent=data.email;$('#login').hidden=true;$('main').hidden=false;await read()})
+$('#again').onclick=async e=>{
+const a=$('#auth input'),b=e.target;if(!a.reportValidity())return
+b.disabled=true;msg('正在请求重发…')
+try{await request('/auth/v1/resend',{type:'signup',email:a.value.trim()},'');if(!token)msg('已请求重发，请检查收件箱与垃圾邮件，使用最新链接。')}
+catch(err){if(!token)msg(err.message)}
+finally{b.disabled=false}}
+bind('#write',async(e,v)=>{const body=e.target.elements[0].value.trim();if(!body)return msg('请输入文字。');await request(table,{body});if(v!==epoch)return;e.target.reset();$('#search').reset();await read()})
+bind('#search',read)
+$('#exit').onclick=()=>{request('/auth/v1/logout?scope=local',{}).catch(()=>{});reset();msg('已退出本页。')}
+</script></html>
